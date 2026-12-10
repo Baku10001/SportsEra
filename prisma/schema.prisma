@@ -1,0 +1,295 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------
+// Users & access control
+// ---------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("SCOREKEEPER") // SUPER_ADMIN | ORGANIZER | COORDINATOR | SCOREKEEPER
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  coordinatedEvents EventCoordinator[]
+  scorekeepingMatches Match[]           @relation("MatchScorekeeper")
+  scoreChanges      ScoreHistory[]
+  resolvedConflicts ConflictRecord[]    @relation("ConflictResolver")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+}
+
+model EventCoordinator {
+  eventId String
+  userId  String
+  event   Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, userId])
+}
+
+// ---------------------------------------------------------------
+// Students, venues, teams
+// ---------------------------------------------------------------
+
+model Student {
+  id          String   @id @default(cuid())
+  studentId   String   @unique
+  fullName    String
+  email       String   @unique
+  phone       String?
+  course      String?
+  semester    String?
+  department  String?
+  avatarUrl   String?
+  eligibility String   @default("ELIGIBLE") // ELIGIBLE | PENDING | INELIGIBLE
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  registrations  Registration[]
+  memberships    TeamMember[]
+  captaincies    Team[]            @relation("TeamCaptain")
+  matchSides     MatchParticipant[]
+
+  @@index([fullName])
+  @@index([department])
+}
+
+model Venue {
+  id       String  @id @default(cuid())
+  name     String  @unique
+  location String?
+  capacity Int?
+
+  matches Match[]
+  events  Event[]
+}
+
+model Team {
+  id        String   @id @default(cuid())
+  name      String
+  logoUrl   String?
+  eventId   String
+  captainId String?
+  status    String   @default("REGISTERED") // REGISTERED | CONFIRMED | WITHDRAWN | DISQUALIFIED
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  event          Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  captain        Student?          @relation("TeamCaptain", fields: [captainId], references: [id])
+  members        TeamMember[]
+  registrations  Registration[]
+  matchSides     MatchParticipant[]
+
+  @@unique([eventId, name])
+  @@index([eventId])
+}
+
+model TeamMember {
+  id        String   @id @default(cuid())
+  teamId    String
+  studentId String
+  role      String   @default("MEMBER") // CAPTAIN | MEMBER
+  createdAt DateTime @default(now())
+
+  team    Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, studentId])
+  @@index([studentId])
+}
+
+// ---------------------------------------------------------------
+// Events & registrations
+// ---------------------------------------------------------------
+
+model Event {
+  id                String    @id @default(cuid())
+  slug              String    @unique
+  name              String
+  description       String?
+  category          String // SPORT | ESPORTS
+  sport             String
+  format            String    @default("SINGLE_ELIMINATION") // SINGLE_ELIMINATION | ROUND_ROBIN
+  participantType   String    @default("TEAM") // TEAM | INDIVIDUAL
+  teamMinSize       Int?
+  teamMaxSize       Int?
+  maxCapacity       Int?
+  imageUrl          String?
+  venueId           String?
+  registrationOpen  DateTime
+  registrationClose DateTime
+  startDate         DateTime
+  endDate           DateTime
+  matchDuration     Int       @default(60)
+  status            String    @default("DRAFT") // DRAFT | PUBLISHED | ONGOING | COMPLETED | CANCELLED | ARCHIVED
+  featured          Boolean   @default(false)
+  rules             String?
+  eligibility       String?
+  tieBreakRules     String?
+  schedulePublishedAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  venue        Venue?             @relation(fields: [venueId], references: [id])
+  registrations Registration[]
+  teams         Team[]
+  matches       Match[]
+  conflicts     ConflictRecord[]
+  coordinators  EventCoordinator[]
+
+  @@index([status])
+  @@index([category])
+}
+
+model Registration {
+  id           String   @id @default(cuid())
+  eventId      String
+  studentId    String?
+  teamId       String?
+  status       String   @default("CONFIRMED") // PENDING | CONFIRMED | REJECTED | WITHDRAWN
+  seed         Int?
+  registeredAt DateTime @default(now())
+
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  team    Team?    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, studentId])
+  @@unique([eventId, teamId])
+  @@index([eventId])
+}
+
+// ---------------------------------------------------------------
+// Matches, scoring, scheduling
+// ---------------------------------------------------------------
+
+model Match {
+  id           String    @id @default(cuid())
+  eventId      String
+  round        Int       @default(1)
+  matchNumber  Int
+  scheduledAt  DateTime?
+  venueId      String?
+  status       String    @default("SCHEDULED") // SCHEDULED | LIVE | COMPLETED | CANCELLED | DISPUTED | BYE
+  homeScore    Int?
+  awayScore    Int?
+  winnerSide   String? // HOME | AWAY
+  scorekeeperId String?
+  nextMatchId  String?
+  nextSlot     String? // HOME | AWAY
+  completedAt  DateTime?
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  event       Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  venue       Venue?            @relation(fields: [venueId], references: [id])
+  scorekeeper User?             @relation("MatchScorekeeper", fields: [scorekeeperId], references: [id])
+  participants MatchParticipant[]
+  scoreHistory ScoreHistory[]
+  conflicts    ConflictRecord[]
+
+  @@unique([eventId, matchNumber])
+  @@index([eventId])
+  @@index([status])
+  @@index([scheduledAt])
+}
+
+model MatchParticipant {
+  id        String  @id @default(cuid())
+  matchId   String
+  side      String // HOME | AWAY
+  teamId    String?
+  studentId String?
+
+  match   Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  team    Team?    @relation(fields: [teamId], references: [id])
+  student Student? @relation(fields: [studentId], references: [id])
+
+  @@unique([matchId, side])
+}
+
+model ScoreHistory {
+  id         String   @id @default(cuid())
+  matchId    String
+  homeScore  Int?
+  awayScore  Int?
+  previousHome Int?
+  previousAway Int?
+  reason     String?
+  changedById String?
+  createdAt  DateTime @default(now())
+
+  match     Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  changedBy User? @relation(fields: [changedById], references: [id])
+
+  @@index([matchId])
+}
+
+model ConflictRecord {
+  id          String   @id @default(cuid())
+  eventId     String
+  matchId     String?
+  otherMatchId String?
+  type        String // STUDENT_DOUBLE_BOOKING | TEAM_DOUBLE_BOOKING | VENUE_DOUBLE_BOOKING | STUDENT_BUFFER
+  severity    String   @default("HARD") // HARD | WARNING
+  message     String
+  resolved    Boolean  @default(false)
+  resolvedById String?
+  resolutionNote String?
+  createdAt   DateTime @default(now())
+  resolvedAt  DateTime?
+
+  event      Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  match      Match? @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  resolvedBy User?  @relation("ConflictResolver", fields: [resolvedById], references: [id])
+
+  @@index([eventId])
+  @@index([resolved])
+}
+
+// ---------------------------------------------------------------
+// Platform services
+// ---------------------------------------------------------------
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?
+  title     String
+  message   String
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  userId        String?
+  action        String
+  entity        String
+  entityId      String?
+  previousValue String?
+  newValue      String?
+  createdAt     DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity])
+  @@index([createdAt])
+}
