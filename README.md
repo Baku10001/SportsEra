@@ -61,13 +61,6 @@ The seed creates four staff accounts using the password stored in `SEED_PASSWORD
 
 Do not use the development seed password in production. Change staff passwords after the first deployment.
 
-## Production notes
-
-- Do not commit `.env`, database files, or deployment secrets.
-- Use a managed PostgreSQL database for production instead of the local SQLite file.
-- Set `DATABASE_URL`, `AUTH_SECRET`, and `SEED_PASSWORD` in the hosting provider's secret environment configuration.
-- Run Prisma migrations with `npx prisma migrate deploy` when using a migration-based production workflow.
-- The current real-time event bus is process-local. For multi-instance deployments, add a shared pub/sub or realtime provider.
 
 ## Verification
 
